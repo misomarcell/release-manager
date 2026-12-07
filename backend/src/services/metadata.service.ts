@@ -58,6 +58,6 @@ async function doGetMetadata(lookup: MetadataLookup, cacheKey: string): Promise<
 function withLibraryState(metadata: MovieMetadata): MovieMetadata {
     return {
         ...metadata,
-        inJellyfinLibrary: isInLibrary(metadata.tmdbId, metadata.title, metadata.year),
+        inJellyfinLibrary: isInLibrary(metadata.mediaType, metadata.tmdbId, metadata.title, metadata.year),
     };
 }
