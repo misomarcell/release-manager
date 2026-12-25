@@ -132,7 +132,7 @@ router.get('/titles', requireAuth, async (req: Request, res: Response) => {
     const response: TitleSearchResponse = {
         results: titles.map((title) => ({
             ...title,
-            inJellyfinLibrary: isInLibrary(title.tmdbId, title.title, title.year),
+            inJellyfinLibrary: isInLibrary(title.mediaType, title.tmdbId, title.title, title.year),
         })),
     };
     res.json(response);

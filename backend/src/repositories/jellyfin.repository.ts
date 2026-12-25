@@ -52,39 +52,46 @@ function toLibraryItem(row: LibraryRow): LibraryItem {
 }
 
 // In-memory lookup sets — populated on startup and after each sync
-let tmdbIdSet = new Set<number>();
+let tmdbIdSet = new Set<string>();
 let titleYearSet = new Set<string>();
 
-function titleYearKey(title: string, year: string | null | undefined): string {
-    return `${title.trim().toLowerCase()}|${year ?? ''}`;
+function titleYearKey(mediaType: MediaType, title: string, year: string | null | undefined): string {
+    return `${mediaType}|${title.trim().toLowerCase()}|${year ?? ''}`;
 }
 
 export function isInLibrary(
+    mediaType: MediaType,
     tmdbId: number | null | undefined,
     title: string,
     year: string | null | undefined,
 ): boolean {
-    if (tmdbId && tmdbIdSet.has(tmdbId)) return true;
-    if (title && titleYearSet.has(titleYearKey(title, year))) return true;
-    return false;
+    if (tmdbId && tmdbIdSet.has(`${mediaType}:${tmdbId}`)) return true;
+    return Boolean(title && titleYearSet.has(titleYearKey(mediaType, title, year)));
 }
 
 export async function reloadCache(): Promise<void> {
-    const result = await query<{ tmdb_id: number | null; title: string; year: string | null }>(
-        'SELECT tmdb_id, title, year FROM jellyfin_library',
-    );
+    const result = await query<{
+        media_type: MediaType | null;
+        tmdb_id: number | null;
+        title: string;
+        year: string | null;
+    }>('SELECT media_type, tmdb_id, title, year FROM jellyfin_library');
 
-    const newTmdbIds = new Set<number>();
+    const newTmdbIds = new Set<string>();
     const newTitleYears = new Set<string>();
 
     for (const row of result.rows) {
-        if (row.tmdb_id) newTmdbIds.add(row.tmdb_id);
-        newTitleYears.add(titleYearKey(row.title, row.year));
+        if (!row.media_type) continue;
+        if (row.tmdb_id) newTmdbIds.add(`${row.media_type}:${row.tmdb_id}`);
+        newTitleYears.add(titleYearKey(row.media_type, row.title, row.year));
     }
 
     tmdbIdSet = newTmdbIds;
     titleYearSet = newTitleYears;
 }
+
+// TMDB IDs are scoped to a media type. Items without one keep their own Jellyfin ID.
+const LIBRARY_TITLE_KEY = 'media_type, tmdb_id, CASE WHEN tmdb_id IS NULL THEN jellyfin_id END';
 
 export async function getLibraryTitles(
     mediaType: MediaType,
@@ -93,10 +100,10 @@ export async function getLibraryTitles(
     const result = await query<{ title: string; year: string | null }>(
         `SELECT title, year
      FROM (
-       SELECT DISTINCT ON (COALESCE(tmdb_id::text, jellyfin_id)) title, year, date_created
+       SELECT DISTINCT ON (${LIBRARY_TITLE_KEY}) title, year, date_created
        FROM jellyfin_library
        WHERE media_type = $1
-       ORDER BY COALESCE(tmdb_id::text, jellyfin_id), date_created DESC NULLS LAST
+       ORDER BY ${LIBRARY_TITLE_KEY}, date_created DESC NULLS LAST, jellyfin_id
      ) deduped
      ORDER BY date_created DESC NULLS LAST
      LIMIT $2`,
@@ -175,22 +182,22 @@ export async function getLibraryPage(
         query<LibraryRow>(
             `SELECT jellyfin_id, tmdb_id, media_type, title, year, synced_at, media_info, size_bytes, path, seasons
        FROM (
-         SELECT DISTINCT ON (COALESCE(tmdb_id::text, jellyfin_id))
+         SELECT DISTINCT ON (${LIBRARY_TITLE_KEY})
            jellyfin_id, tmdb_id, media_type, title, year, synced_at, date_created, media_info, size_bytes, path, seasons
          FROM jellyfin_library
          ${whereSql}
-         ORDER BY COALESCE(tmdb_id::text, jellyfin_id), title ASC
+         ORDER BY ${LIBRARY_TITLE_KEY}, title ASC, jellyfin_id
        ) deduped
-       ORDER BY date_created DESC
+       ORDER BY date_created DESC, jellyfin_id
        LIMIT $${limitParam} OFFSET $${offsetParam}`,
             params,
         ),
         query<{ count: string }>(
             `SELECT COUNT(*) AS count FROM (
-         SELECT DISTINCT ON (COALESCE(tmdb_id::text, jellyfin_id)) jellyfin_id
+         SELECT 1
          FROM jellyfin_library
          ${whereSql}
-         ORDER BY COALESCE(tmdb_id::text, jellyfin_id)
+         GROUP BY ${LIBRARY_TITLE_KEY}
        ) deduped`,
             countParams,
         ),
